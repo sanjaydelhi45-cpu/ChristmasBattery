@@ -1,0 +1,281 @@
+name: Build APK
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 8.7
+
+      - name: Create project files
+        run: |
+          mkdir -p .
+          cat > settings.gradle.kts <<'EOF_FILE'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "ChristmasBattery"
+          include(":app")
+          EOF_FILE
+          mkdir -p .
+          cat > build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          EOF_FILE
+          mkdir -p .
+          cat > gradle.properties <<'EOF_FILE'
+          android.useAndroidX=true
+          org.gradle.jvmargs=-Xmx2048m
+          EOF_FILE
+          mkdir -p app
+          cat > app/build.gradle.kts <<'EOF_FILE'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.example.xmasbattery"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.example.xmasbattery"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "1.0"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          EOF_FILE
+          mkdir -p app/src/main/res/values
+          cat > app/src/main/res/values/strings.xml <<'EOF_FILE'
+          <resources><string name="app_name">Christmas Battery</string></resources>
+          EOF_FILE
+          mkdir -p app/src/main
+          cat > app/src/main/AndroidManifest.xml <<'EOF_FILE'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+              <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+              <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+              <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+              <application
+                  android:label="@string/app_name"
+                  android:icon="@android:drawable/star_big_on"
+                  android:theme="@android:style/Theme.Material.Light.DarkActionBar">
+
+                  <activity android:name=".MainActivity" android:exported="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+
+                  <service
+                      android:name=".OverlayService"
+                      android:exported="false"
+                      android:foregroundServiceType="specialUse">
+                      <property
+                          android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                          android:value="Shows emoji overlay near the battery icon" />
+                  </service>
+              </application>
+          </manifest>
+          EOF_FILE
+          mkdir -p app/src/main/java/com/example/xmasbattery
+          cat > app/src/main/java/com/example/xmasbattery/MainActivity.kt <<'EOF_FILE'
+          package com.example.xmasbattery
+
+          import android.Manifest
+          import android.app.Activity
+          import android.content.Intent
+          import android.net.Uri
+          import android.os.Build
+          import android.os.Bundle
+          import android.provider.Settings
+          import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+          import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+          import android.widget.*
+
+          class MainActivity : Activity() {
+
+              private val allEmojis = listOf("🎄", "🎅", "⭐", "❄️", "🎁", "🔔", "⛄", "🦌", "🕯️", "🍪")
+              private val boxes = mutableListOf<CheckBox>()
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  val prefs = getSharedPreferences("prefs", MODE_PRIVATE)
+                  val saved = prefs.getString("emojis", "🎄|🎅|⭐")!!.split("|")
+                  val pad = (16 * resources.displayMetrics.density).toInt()
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setPadding(pad, pad, pad, pad)
+                  }
+                  root.addView(TextView(this).apply { text = "🎄 Christmas Battery"; textSize = 24f })
+                  root.addView(TextView(this).apply { text = "\nइमोजी चुनो (एक से ज़्यादा):" })
+
+                  allEmojis.forEach { e ->
+                      val cb = CheckBox(this).apply { text = e; textSize = 22f; isChecked = e in saved }
+                      boxes.add(cb); root.addView(cb)
+                  }
+
+                  val xLabel = TextView(this).apply { text = "\nदाएँ से दूरी (X): ${prefs.getInt("x", 90)} dp" }
+                  val xBar = SeekBar(this).apply { max = 300; progress = prefs.getInt("x", 90) }
+                  val yLabel = TextView(this).apply { text = "ऊपर से दूरी (Y): ${prefs.getInt("y", 2)} dp" }
+                  val yBar = SeekBar(this).apply { max = 60; progress = prefs.getInt("y", 2) }
+                  xBar.setOnSeekBarChangeListener(simple { xLabel.text = "\nदाएँ से दूरी (X): $it dp" })
+                  yBar.setOnSeekBarChangeListener(simple { yLabel.text = "ऊपर से दूरी (Y): $it dp" })
+                  listOf(xLabel, xBar, yLabel, yBar).forEach { root.addView(it) }
+
+                  val start = Button(this).apply { text = "Start / Update" }
+                  val stop = Button(this).apply { text = "Stop" }
+                  root.addView(start); root.addView(stop)
+
+                  start.setOnClickListener {
+                      val chosen = boxes.filter { it.isChecked }.map { it.text.toString() }
+                      if (chosen.isEmpty()) { toast("कम से कम एक इमोजी चुनो"); return@setOnClickListener }
+                      if (!Settings.canDrawOverlays(this)) {
+                          toast("'Display over other apps' की अनुमति दो, फिर वापस आकर Start दबाओ")
+                          startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName")))
+                          return@setOnClickListener
+                      }
+                      if (Build.VERSION.SDK_INT >= 33) {
+                          requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
+                      }
+                      prefs.edit().putString("emojis", chosen.joinToString("|"))
+                          .putInt("x", xBar.progress).putInt("y", yBar.progress).apply()
+                      startForegroundService(Intent(this, OverlayService::class.java).apply {
+                          putExtra("emojis", chosen.joinToString("|"))
+                          putExtra("x", xBar.progress); putExtra("y", yBar.progress)
+                      })
+                      toast("चालू हो गया 🎄")
+                  }
+                  stop.setOnClickListener {
+                      stopService(Intent(this, OverlayService::class.java))
+                      toast("बंद कर दिया")
+                  }
+                  setContentView(ScrollView(this).apply { addView(root, MATCH_PARENT, WRAP_CONTENT) })
+              }
+
+              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
+
+              private fun simple(onChange: (Int) -> Unit) = object : SeekBar.OnSeekBarChangeListener {
+                  override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) = onChange(p)
+                  override fun onStartTrackingTouch(s: SeekBar?) {}
+                  override fun onStopTrackingTouch(s: SeekBar?) {}
+              }
+          }
+          EOF_FILE
+          mkdir -p app/src/main/java/com/example/xmasbattery
+          cat > app/src/main/java/com/example/xmasbattery/OverlayService.kt <<'EOF_FILE'
+          package com.example.xmasbattery
+
+          import android.app.*
+          import android.content.Intent
+          import android.graphics.PixelFormat
+          import android.os.Handler
+          import android.os.IBinder
+          import android.os.Looper
+          import android.view.Gravity
+          import android.view.WindowManager
+          import android.view.WindowManager.LayoutParams.*
+          import android.widget.TextView
+
+          class OverlayService : Service() {
+
+              private lateinit var wm: WindowManager
+              private var tv: TextView? = null
+              private var emojis = listOf("🎄")
+              private var index = 0
+              private val handler = Handler(Looper.getMainLooper())
+
+              private val ticker = object : Runnable {
+                  override fun run() {
+                      // एक बार में 3 इमोजी दिखाओ, हर 2 सेकंड में आगे बढ़ाओ
+                      val n = minOf(3, emojis.size)
+                      tv?.text = (0 until n).joinToString("") { emojis[(index + it) % emojis.size] }
+                      index = (index + 1) % emojis.size
+                      handler.postDelayed(this, 2000)
+                  }
+              }
+
+              override fun onCreate() {
+                  super.onCreate()
+                  wm = getSystemService(WINDOW_SERVICE) as WindowManager
+                  val ch = NotificationChannel("xmas", "Christmas overlay", NotificationManager.IMPORTANCE_LOW)
+                  (getSystemService(NOTIFICATION_SERVICE) as NotificationManager).createNotificationChannel(ch)
+                  val n = Notification.Builder(this, "xmas")
+                      .setContentTitle("🎄 Christmas Battery चालू है")
+                      .setSmallIcon(android.R.drawable.star_on)
+                      .build()
+                  startForeground(1, n)
+              }
+
+              override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+                  emojis = intent?.getStringExtra("emojis")?.split("|")?.filter { it.isNotEmpty() } ?: emojis
+                  val x = dp(intent?.getIntExtra("x", 90) ?: 90)
+                  val y = dp(intent?.getIntExtra("y", 2) ?: 2)
+
+                  val params = WindowManager.LayoutParams(
+                      WRAP_CONTENT, WRAP_CONTENT, TYPE_APPLICATION_OVERLAY,
+                      FLAG_NOT_FOCUSABLE or FLAG_NOT_TOUCHABLE or FLAG_LAYOUT_IN_SCREEN or FLAG_LAYOUT_NO_LIMITS,
+                      PixelFormat.TRANSLUCENT
+                  ).apply { gravity = Gravity.TOP or Gravity.END; this.x = x; this.y = y }
+
+                  if (tv == null) {
+                      tv = TextView(this).apply { textSize = 11f }
+                      wm.addView(tv, params)
+                  } else {
+                      wm.updateViewLayout(tv, params)
+                  }
+                  index = 0
+                  handler.removeCallbacks(ticker)
+                  handler.post(ticker)
+                  return START_STICKY
+              }
+
+              override fun onDestroy() {
+                  handler.removeCallbacks(ticker)
+                  tv?.let { wm.removeView(it) }
+                  tv = null
+                  super.onDestroy()
+              }
+
+              override fun onBind(i: Intent?): IBinder? = null
+              private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
+          }
+          EOF_FILE
+
+      - name: Build debug APK
+        run: gradle assembleDebug --no-daemon
+
+      - name: Publish APK as release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.${{ github.run_number }}
+          name: Christmas Battery v1.${{ github.run_number }}
+          files: app/build/outputs/apk/debug/app-debug.apk
+          
