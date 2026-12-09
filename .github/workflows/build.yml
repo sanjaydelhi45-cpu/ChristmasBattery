@@ -121,7 +121,16 @@ jobs:
 
           class MainActivity : Activity() {
 
-              private val allEmojis = listOf("🎄", "🎅", "⭐", "❄️", "🎁", "🔔", "⛄", "🦌", "🕯️", "🍪")
+              private val allEmojis = listOf(
+                  "🎄", "🎅", "🤶", "⭐", "🌟", "✨", "❄️", "☃️", "⛄", "🎁",
+                  "🔔", "🦌", "🕯️", "🍪", "🥛", "🧦", "🍬", "🍭", "🎀", "🧝",
+                  "🎶", "🌲", "🍷", "🥂", "🍫", "🛷", "🎊", "🎉", "☕", "🧣",
+                  "🧤", "👼", "🕊️", "💚", "❤️", "🏔️"
+              )
+              private val animNames = listOf(
+                  "झूला (Swing)", "उछाल (Bounce)", "धड़कन (Pulse)",
+                  "तैरना (Float)", "घूमना (Spin)", "हिलना (Shake)"
+              )
               private val boxes = mutableListOf<CheckBox>()
 
               override fun onCreate(savedInstanceState: Bundle?) {
@@ -137,18 +146,28 @@ jobs:
                   root.addView(TextView(this).apply { text = "🎄 Christmas Battery"; textSize = 24f })
                   root.addView(TextView(this).apply { text = "\nइमोजी चुनो (एक से ज़्यादा):" })
 
-                  allEmojis.forEach { e ->
-                      val cb = CheckBox(this).apply { text = e; textSize = 22f; isChecked = e in saved }
-                      boxes.add(cb); root.addView(cb)
+                  allEmojis.chunked(4).forEach { items ->
+                      val row = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+                      items.forEach { e ->
+                          val cb = CheckBox(this).apply { text = e; textSize = 22f; isChecked = e in saved }
+                          row.addView(cb, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+                          boxes.add(cb)
+                      }
+                      root.addView(row)
                   }
 
-                  val xLabel = TextView(this).apply { text = "\nदाएँ से दूरी (X): ${prefs.getInt("x", 90)} dp" }
-                  val xBar = SeekBar(this).apply { max = 300; progress = prefs.getInt("x", 90) }
-                  val yLabel = TextView(this).apply { text = "ऊपर से दूरी (Y): ${prefs.getInt("y", 2)} dp" }
-                  val yBar = SeekBar(this).apply { max = 60; progress = prefs.getInt("y", 2) }
-                  xBar.setOnSeekBarChangeListener(simple { xLabel.text = "\nदाएँ से दूरी (X): $it dp" })
-                  yBar.setOnSeekBarChangeListener(simple { yLabel.text = "ऊपर से दूरी (Y): $it dp" })
-                  listOf(xLabel, xBar, yLabel, yBar).forEach { root.addView(it) }
+                  root.addView(TextView(this).apply { text = "\nएनिमेशन चुनो:" })
+                  val spinner = Spinner(this).apply {
+                      adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, animNames)
+                      setSelection(prefs.getInt("anim", 0))
+                  }
+                  root.addView(spinner)
+
+                  root.addView(TextView(this).apply { text = "" })
+                  val sizeBar = slider(root, "साइज़", "sp", 12, 90, prefs.getInt("size", 30))
+                  val countBar = slider(root, "एक साथ कितने इमोजी", "", 1, 5, prefs.getInt("count", 3))
+                  val xBar = slider(root, "दाएँ से दूरी (X)", "dp", 0, 300, prefs.getInt("x", 42))
+                  val yBar = slider(root, "ऊपर से दूरी (Y)", "dp", 0, 100, prefs.getInt("y", 28))
 
                   val start = Button(this).apply { text = "Start / Update" }
                   val stop = Button(this).apply { text = "Stop" }
@@ -165,11 +184,18 @@ jobs:
                       if (Build.VERSION.SDK_INT >= 33) {
                           requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
                       }
-                      prefs.edit().putString("emojis", chosen.joinToString("|"))
-                          .putInt("x", xBar.progress).putInt("y", yBar.progress).apply()
+                      val size = sizeBar.progress + 12
+                      val count = countBar.progress + 1
+                      val x = xBar.progress
+                      val y = yBar.progress
+                      val anim = spinner.selectedItemPosition
+                      val joined = chosen.joinToString("|")
+                      prefs.edit().putString("emojis", joined).putInt("size", size).putInt("count", count)
+                          .putInt("x", x).putInt("y", y).putInt("anim", anim).apply()
                       startForegroundService(Intent(this, OverlayService::class.java).apply {
-                          putExtra("emojis", chosen.joinToString("|"))
-                          putExtra("x", xBar.progress); putExtra("y", yBar.progress)
+                          putExtra("emojis", joined)
+                          putExtra("size", size); putExtra("count", count)
+                          putExtra("x", x); putExtra("y", y); putExtra("anim", anim)
                       })
                       toast("चालू हो गया 🎄")
                   }
@@ -180,19 +206,33 @@ jobs:
                   setContentView(ScrollView(this).apply { addView(root, MATCH_PARENT, WRAP_CONTENT) })
               }
 
-              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
-
-              private fun simple(onChange: (Int) -> Unit) = object : SeekBar.OnSeekBarChangeListener {
-                  override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) = onChange(p)
-                  override fun onStartTrackingTouch(s: SeekBar?) {}
-                  override fun onStopTrackingTouch(s: SeekBar?) {}
+              private fun slider(root: LinearLayout, title: String, unit: String, lo: Int, hi: Int, start: Int): SeekBar {
+                  val label = TextView(this)
+                  val bar = SeekBar(this)
+                  bar.max = hi - lo
+                  bar.progress = start - lo
+                  fun upd() { label.text = "$title: ${bar.progress + lo} $unit" }
+                  upd()
+                  bar.setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
+                      override fun onProgressChanged(s: SeekBar?, p: Int, u: Boolean) = upd()
+                      override fun onStartTrackingTouch(s: SeekBar?) {}
+                      override fun onStopTrackingTouch(s: SeekBar?) {}
+                  })
+                  root.addView(label); root.addView(bar)
+                  return bar
               }
+
+              private fun toast(s: String) = Toast.makeText(this, s, Toast.LENGTH_LONG).show()
           }
           EOF_FILE
           mkdir -p app/src/main/java/com/example/xmasbattery
           cat > app/src/main/java/com/example/xmasbattery/OverlayService.kt <<'EOF_FILE'
           package com.example.xmasbattery
 
+          import android.animation.Animator
+          import android.animation.ObjectAnimator
+          import android.animation.PropertyValuesHolder
+          import android.animation.ValueAnimator
           import android.app.*
           import android.content.Intent
           import android.graphics.PixelFormat
@@ -202,23 +242,35 @@ jobs:
           import android.view.Gravity
           import android.view.WindowManager
           import android.view.WindowManager.LayoutParams.*
+          import android.view.animation.AccelerateDecelerateInterpolator
+          import android.view.animation.LinearInterpolator
+          import android.widget.LinearLayout
           import android.widget.TextView
 
           class OverlayService : Service() {
 
               private lateinit var wm: WindowManager
-              private var tv: TextView? = null
+              private var box: LinearLayout? = null
+              private val cells = mutableListOf<TextView>()
+              private val anims = mutableListOf<Animator>()
               private var emojis = listOf("🎄")
+              private var count = 3
               private var index = 0
               private val handler = Handler(Looper.getMainLooper())
 
               private val ticker = object : Runnable {
                   override fun run() {
-                      // एक बार में 3 इमोजी दिखाओ, हर 2 सेकंड में आगे बढ़ाओ
-                      val n = minOf(3, emojis.size)
-                      tv?.text = (0 until n).joinToString("") { emojis[(index + it) % emojis.size] }
-                      index = (index + 1) % emojis.size
-                      handler.postDelayed(this, 2000)
+                      val n = minOf(count, emojis.size)
+                      for (i in cells.indices) {
+                          if (i < n) {
+                              cells[i].visibility = android.view.View.VISIBLE
+                              cells[i].text = emojis[(index + i) % emojis.size]
+                          } else {
+                              cells[i].visibility = android.view.View.GONE
+                          }
+                      }
+                      if (emojis.size > n) index = (index + n) % emojis.size
+                      handler.postDelayed(this, 3000)
                   }
               }
 
@@ -236,31 +288,90 @@ jobs:
 
               override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
                   emojis = intent?.getStringExtra("emojis")?.split("|")?.filter { it.isNotEmpty() } ?: emojis
-                  val x = dp(intent?.getIntExtra("x", 90) ?: 90)
-                  val y = dp(intent?.getIntExtra("y", 2) ?: 2)
+                  count = intent?.getIntExtra("count", 3) ?: 3
+                  val size = intent?.getIntExtra("size", 30) ?: 30
+                  val anim = intent?.getIntExtra("anim", 0) ?: 0
+                  val x = intent?.getIntExtra("x", 42) ?: 42
+                  val y = intent?.getIntExtra("y", 28) ?: 28
 
+                  clear()
+                  val c = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      clipChildren = false
+                      clipToPadding = false
+                      setPadding(dp(12), dp(6), dp(12), dp(16))
+                  }
+                  for (i in 0 until 5) {
+                      val t = TextView(this).apply {
+                          textSize = size.toFloat()
+                          includeFontPadding = false
+                          setPadding(dp(2), 0, dp(2), 0)
+                      }
+                      c.addView(t)
+                      cells.add(t)
+                      animate(t, anim, i)
+                  }
                   val params = WindowManager.LayoutParams(
                       WRAP_CONTENT, WRAP_CONTENT, TYPE_APPLICATION_OVERLAY,
                       FLAG_NOT_FOCUSABLE or FLAG_NOT_TOUCHABLE or FLAG_LAYOUT_IN_SCREEN or FLAG_LAYOUT_NO_LIMITS,
                       PixelFormat.TRANSLUCENT
-                  ).apply { gravity = Gravity.TOP or Gravity.END; this.x = x; this.y = y }
+                  ).apply { gravity = Gravity.TOP or Gravity.END; this.x = dp(x) - dp(12); this.y = dp(y) - dp(6) }
+                  wm.addView(c, params)
+                  box = c
 
-                  if (tv == null) {
-                      tv = TextView(this).apply { textSize = 11f }
-                      wm.addView(tv, params)
-                  } else {
-                      wm.updateViewLayout(tv, params)
-                  }
                   index = 0
                   handler.removeCallbacks(ticker)
                   handler.post(ticker)
                   return START_STICKY
               }
 
-              override fun onDestroy() {
+              private fun animate(v: TextView, type: Int, i: Int) {
+                  val a: ObjectAnimator = when (type) {
+                      0 -> { // झूला: ऊपर से लटककर झूलता है
+                          v.addOnLayoutChangeListener { view, l, _, r, _, _, _, _, _ ->
+                              view.pivotX = (r - l) / 2f
+                              view.pivotY = 0f
+                          }
+                          ObjectAnimator.ofFloat(v, "rotation", -30f, 30f).apply {
+                              duration = 1100; interpolator = AccelerateDecelerateInterpolator()
+                          }
+                      }
+                      1 -> ObjectAnimator.ofFloat(v, "translationY", 0f, -dp(10).toFloat()).apply {
+                          duration = 450; interpolator = AccelerateDecelerateInterpolator()
+                      }
+                      2 -> ObjectAnimator.ofPropertyValuesHolder(
+                          v,
+                          PropertyValuesHolder.ofFloat("scaleX", 1f, 1.3f),
+                          PropertyValuesHolder.ofFloat("scaleY", 1f, 1.3f)
+                      ).apply { duration = 700 }
+                      3 -> ObjectAnimator.ofPropertyValuesHolder(
+                          v,
+                          PropertyValuesHolder.ofFloat("translationY", -dp(6).toFloat(), dp(6).toFloat()),
+                          PropertyValuesHolder.ofFloat("rotation", -10f, 10f)
+                      ).apply { duration = 1500; interpolator = AccelerateDecelerateInterpolator() }
+                      4 -> ObjectAnimator.ofFloat(v, "rotation", 0f, 360f).apply {
+                          duration = 2500; interpolator = LinearInterpolator()
+                      }
+                      else -> ObjectAnimator.ofFloat(v, "rotation", -12f, 12f).apply { duration = 130 }
+                  }
+                  a.repeatCount = ValueAnimator.INFINITE
+                  a.repeatMode = if (type == 4) ValueAnimator.RESTART else ValueAnimator.REVERSE
+                  a.startDelay = i * 250L
+                  a.start()
+                  anims.add(a)
+              }
+
+              private fun clear() {
                   handler.removeCallbacks(ticker)
-                  tv?.let { wm.removeView(it) }
-                  tv = null
+                  anims.forEach { it.cancel() }
+                  anims.clear()
+                  cells.clear()
+                  box?.let { wm.removeView(it) }
+                  box = null
+              }
+
+              override fun onDestroy() {
+                  clear()
                   super.onDestroy()
               }
 
